@@ -26,6 +26,7 @@ function checkOrderStatus(){
    
     data.append( 'action', 'migpayments_wc_check_payment_status' );
     data.append( 'order_id' , overpaidModal.dataset.order_id);
+    data.append( 'order_key' , overpaidModal.dataset.order_key);
     const params = new URLSearchParams(data);
     const settings = {
         method: 'POST',
@@ -158,6 +159,7 @@ function getCryptoEstimate(){
 
     data.append( 'action', 'migpayments_wc_get_crypto_estimate' );
     data.append( 'order_id' , overpaidModal.dataset.order_id);
+    data.append( 'order_key' , overpaidModal.dataset.order_key);
     const params = new URLSearchParams(data);
     const settings = {
         method: 'POST',
@@ -188,6 +190,7 @@ function getExistingPaymentDataHtml(){
     
     data.append( 'action', 'migpayments_wc_get_existing_payment_data_html' );
     data.append( 'order_id' , overpaidModal.dataset.order_id);
+    data.append( 'order_key' , overpaidModal.dataset.order_key);
     const params = new URLSearchParams(data);
     const settings = {
         method: 'POST',
@@ -361,6 +364,7 @@ function getPaymentData(){
 
     data.append('action', 'migpayments_wc_get_payment_data' );
     data.append('order_id' , overpaidModal.dataset.order_id);
+    data.append('order_key' , overpaidModal.dataset.order_key);
     data.append('currency_code' , currencyCode);
     data.append('block_chain_code', blockchainCode);
     const params = new URLSearchParams(data);
@@ -375,9 +379,11 @@ function getPaymentData(){
     };
 
     const fetchResponse = fetch(ajaxUrl, settings).then(function (response) {
+        if(!response.ok)
+            return '<div class="woocommerce-error">Failed to get crypto payment data.</div>';
         return response.text();
     }).then(function (html) {
-       
+
         paymentDataEl.innerHTML = html;
            
         expiryCountdown();

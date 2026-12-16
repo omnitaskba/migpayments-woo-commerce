@@ -26,7 +26,7 @@ class MigpaymentsLibrary {
 
     public function getPaymentData($total, $currencyCode, $fiatCurrencyCode, $orderNumber, $token, $orderData = [], $blockChainCode = null, $customerData = [])
     {
-        $method = 'v2/get-payment-data';
+        $method = 'v1/rest/get-payment-data';
         $url = $this->getFullUrl($method);
         $siteUrl = get_site_url();
         

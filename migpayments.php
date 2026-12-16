@@ -3,7 +3,7 @@
 Plugin Name: 		Migpayments WooCommerce
 Plugin URI: 		https://pay.columis.com
 Description: 		A crypto payment gateway.
-Version: 			1.9.9
+Version: 			1.9.8
 Author: 			Columis
 Author URI: 		https://columis.com
 */
@@ -32,7 +32,7 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 	 
 	 
 	DEFINE('MIGPAYMENTSWC', 'migpayments-woocommerce');
-	DEFINE('MIGPAYMENTSWC_VERSION', '1.9.9');
+	DEFINE('MIGPAYMENTSWC_VERSION', '1.9.8');
 
 	if (!defined('MIGPAYMENTSWC_AFFILIATE_KEY')){
 		
@@ -125,6 +125,21 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 		}
 	}
 
+	/**
+	 * Load order from request and verify order key. Sends 403 and exits on failure.
+	 */
+	function migpaymentsWcGetVerifiedOrder( $request ) {
+		$orderId  = isset( $request['order_id'] ) ? absint( $request['order_id'] ) : 0;
+		$orderKey = isset( $request['order_key'] ) ? wc_clean( wp_unslash( $request['order_key'] ) ) : '';
+		$order    = $orderId ? wc_get_order( $orderId ) : false;
+
+		if ( ! $order || ! $orderKey || ! hash_equals( $order->get_order_key(), $orderKey ) ) {
+			wp_send_json_error( 'Invalid order.', 403 );
+		}
+
+		return $order;
+	}
+
 	function migpaymentsWcStyle() {
 		wp_enqueue_style('migpaymentsWcStyle',
 						plugin_dir_url(__FILE__) . '/assets/css/migpayments_style.css?v='. MIGPAYMENTSWC_VERSION);
@@ -140,8 +155,8 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 				'ajaxObj',
 				array(
 					'ajaxurl' => admin_url('admin-ajax.php'),
-					'orderId' => $_GET['orderId'],
-					'redirectUrl' => $_GET['success_url']
+					'orderId' => isset( $_GET['orderId'] ) ? absint( $_GET['orderId'] ) : 0,
+					'redirectUrl' => isset( $_GET['success_url'] ) ? esc_url_raw( wp_unslash( $_GET['success_url'] ) ) : ''
 				)
 			);
 		 
@@ -154,14 +169,27 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 	function migpaymentsWcAsyncGetPaymentData()
 	{
 		$migpayments = new WcMigpaymentsGateway();
-		
-		$order = wc_get_order( $_POST['order_id'] );
+
+		$order = migpaymentsWcGetVerifiedOrder( $_POST );
+
+		if ( $order->get_payment_method() !== $migpayments->id || ! $order->has_status( 'pending' ) ) {
+			wp_send_json_error( 'Order is not awaiting crypto payment.', 403 );
+		}
+
+		// Payment data already issued for this order: show it again instead of requesting a new one
+		if ( $order->get_meta( '_migpayments_worder_crypto_address', true ) ) {
+			migpaymentsWcAsyncGetExistingPaymentData();
+		}
 
 		$orderId =  $order->get_id();
 		$fiatCurrencyCode = $order->get_currency();
 		$orderTotal = $order->get_total();
-		$cryptoCurrencyCode =  $_POST['currency_code'];
-		$blockchainCode =  $_POST['block_chain_code'];
+		$cryptoCurrencyCode = isset( $_POST['currency_code'] ) ? wc_clean( wp_unslash( $_POST['currency_code'] ) ) : '';
+		$blockchainCode = isset( $_POST['block_chain_code'] ) ? wc_clean( wp_unslash( $_POST['block_chain_code'] ) ) : '';
+
+		if ( ! in_array( $cryptoCurrencyCode, $migpayments->cryptoCurrencies, true ) ) {
+			wp_send_json_error( 'Invalid currency.', 400 );
+		}
 		$user = $order->get_user();
 
 		$firstName = $order->get_billing_first_name();
@@ -201,7 +229,7 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 		);
 		
 
-		if(!$response->error){
+		if(!$response->error && !empty($response->data['cryptoAddress'])){
 			$order->update_meta_data('_migpayments_worder_crypto_amount',  $response->data['calculatedAmount']);
 			$order->update_meta_data('_migpayments_worder_crypto_currency_code',  $response->data['currency']);
 			$order->update_meta_data('_migpayments_worder_crypto_address',  $response->data['cryptoAddress']);
@@ -217,8 +245,8 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 	function migpaymentsWcAsyncGetExistingPaymentData()
 	{
 		$migpayments = new WcMigpaymentsGateway();
-		
-		$order = wc_get_order( $_POST['order_id'] );
+
+		$order = migpaymentsWcGetVerifiedOrder( $_POST );
 		$currencyCode = $order->get_meta('_migpayments_worder_crypto_currency_code', true );
 		$amount = $order->get_meta('_migpayments_worder_crypto_amount',true );
 		$address = $order->get_meta('_migpayments_worder_crypto_address',true );
@@ -250,8 +278,8 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 	function migpaymentsWcAsyncGetEstimate()
 	{
 		$migpayments = new WcMigpaymentsGateway();
-		$order = wc_get_order( $_POST['order_id'] );
- 
+		$order = migpaymentsWcGetVerifiedOrder( $_POST );
+
 		$fiatCurrencyCode = $order->get_currency();
 		$orderTotal = $order->get_total();
 
@@ -271,8 +299,8 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 	function migpaymentsWcAsyncGetCurrencyBlockchains()
 	{
 	 
-		$currencyCode = $_POST['currency_code'];
- 
+		$currencyCode = isset( $_POST['currency_code'] ) ? wc_clean( wp_unslash( $_POST['currency_code'] ) ) : '';
+
 		$migpayments = new WcMigpaymentsGateway();
 		$response  = MigpaymentsService::getCurrencyBlockchains($currencyCode, $migpayments->isSandbox);
 		
@@ -293,7 +321,7 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 
 	function migpaymentsWcCheckAsyncStatus() {
 		 
-		$order = wc_get_order( $_POST['order_id'] );
+		$order = migpaymentsWcGetVerifiedOrder( $_POST );
 
 		$status      = $order->get_meta('_migpayments_worder_crypto_payment_status', true );
 		$currencyCode = $order->get_meta('_migpayments_worder_crypto_currency_code', true );
@@ -304,7 +332,7 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 		$data  = [
 			'status' => $status,
 			'currency_code' => $currencyCode,
-			'order_number' => $_POST['order_id'],
+			'order_number' => $order->get_id(),
 			'amount' => $amount,
 			'crypto_address' => $address,
 			'blockchain' => $blockChain,
@@ -396,10 +424,10 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 		if($status){
 	   
 			$htmlResponse = '<h3>Crypto Payment Info</h3>';
-			$htmlResponse .= 'Payment Status: '. $status . '<br>';
-			$htmlResponse .= 'Crypto Currency: '. $cryptoCurrencyCode . '<br>';
-			$htmlResponse .= 'Crypto Amount: '. $cryptoAmount. '<br>';
-			$htmlResponse .= 'Crypto Address: '. $cryptoAddress. '<br>';
+			$htmlResponse .= 'Payment Status: '. esc_html( $status ) . '<br>';
+			$htmlResponse .= 'Crypto Currency: '. esc_html( $cryptoCurrencyCode ) . '<br>';
+			$htmlResponse .= 'Crypto Amount: '. esc_html( $cryptoAmount ). '<br>';
+			$htmlResponse .= 'Crypto Address: '. esc_html( $cryptoAddress ). '<br>';
 			
 			echo $htmlResponse;
 		}
@@ -556,25 +584,63 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 			}
 
 		
+			/**
+			 * Load webhook order and make sure the signed payload belongs to it.
+			 * Sends 406 and exits on failure.
+			 */
+			private function getWebhookOrder( $data, $methodName ) {
+				$orderId = isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0;
+				$order   = $orderId ? wc_get_order( $orderId ) : false;
+
+				if ( ! $order ) {
+					if ( $this->log )
+						$this->log->error( $methodName . ': Failed to get order #' . $orderId, $this->context );
+					wp_send_json( 'Failed to get order.', 406 );
+				}
+
+				if ( ! is_object( $data ) ) {
+					if ( $this->log )
+						$this->log->error( $methodName . ': Invalid payload for order #' . $orderId, $this->context );
+					wp_send_json( 'Invalid payload.', 406 );
+				}
+
+				$payloadOrderId = null;
+				foreach ( array( 'order_number', 'provider_id', 'reference', 'order_id' ) as $field ) {
+					if ( isset( $data->$field ) && $data->$field !== '' ) {
+						$payloadOrderId = (string) $data->$field;
+						break;
+					}
+				}
+
+				if ( $payloadOrderId === null ) {
+					if ( $this->log )
+						$this->log->warning( $methodName . ': Payload has no order reference for order #' . $orderId, $this->context );
+				} elseif ( $payloadOrderId !== (string) $orderId ) {
+					if ( $this->log )
+						$this->log->error( $methodName . ': Payload order ' . $payloadOrderId . ' does not match order #' . $orderId, $this->context );
+					wp_send_json( 'Order mismatch.', 406 );
+				}
+
+				if ( $order->get_payment_method() !== $this->id ) {
+					wp_send_json( 'Payment method changed.', 406 );
+				}
+
+				return $order;
+			}
+
 			public function paymentConfirmedWebhook(){
 				$this->logWebhookRequestEntry( 'crypto-payment-confirmed' );
 
 				$data = $this->decryptData('Payment Confirmed Webhook');
 				$this->log->info( 'Confirmed Payment Data Received:'. json_encode($data) ,  $this->context);
-				 
+
 				try{
-					$order = wc_get_order( $_GET['id'] );
+					$order = $this->getWebhookOrder( $data, 'Confirmed Payment Webhook' );
 					$status = $order->get_status();
 					$paymentStatus = $order->get_meta('_migpayments_worder_crypto_payment_status', true);
 
-					if($status == 'completed'){
-						wp_send_json('Order is already in completed status.', 406);
-					}
-
-					if(!$order){
-						if($this->log)
-							$this->log->error('Confirmed Payment Webhook: Failed to get order #'. ( isset($_GET['id']) ? $_GET['id'] : ''), $this->context);
-						throw new \Exception("Failed to get order.");
+					if( $order->has_status( array( 'completed', 'processing', 'refunded' ) ) ){
+						wp_send_json('Order is already in '. $status .' status.', 406);
 					}
 
 					// Check if payment status is expired, if so make order pending again
@@ -674,16 +740,9 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 				$this->log->info( 'Partial Payment Data Received:'. json_encode($data) ,  $this->context);
 				 
 				try{
-					$orderId = $_GET['id'];
-					$order = wc_get_order($orderId );
-					if(!$order){
-						if($this->log)
-						{
-							$this->log->error('Partial Payment Webhook: Failed to get order #'.  ( isset($_GET['id']) ? $_GET['id'] : ''), $this->context);
-						}
-						throw new \Exception("Failed to get order.");
-					}
-							
+					$order = $this->getWebhookOrder( $data, 'Partial Payment Webhook' );
+					$orderId = $order->get_id();
+
 					$order->add_order_note('Partial crypto payment received with amount of '.$data->amount . ' ' . $data->crypto_currency. '.', true);
 					$order->update_meta_data( '_migpayments_worder_crypto_payment_status', 'Partially paid');
 					
@@ -744,7 +803,7 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 						
 					} catch(\Exception $e){
 						if($this->log)
-						$this->log->error('Failed to send email notification for partial payment to email: ' . $toEmail . ' - Order ID: '. $order->id . ' - Error: '. esc_html($e->getMessage()), $this->context);
+						$this->log->error('Failed to send email notification for partial payment to email: ' . $toEmail . ' - Order ID: '. $order->get_id() . ' - Error: '. esc_html($e->getMessage()), $this->context);
 
 					}
 					
@@ -761,14 +820,7 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 
 				try{
 
-					$order = wc_get_order( $_GET['id'] );
-					if(!$order){
-						if($this->log)
-						{
-							$this->log->error('Overpaid Payment Webhook: Failed to get order #'.  ( isset($_GET['id']) ? $_GET['id'] : ''), $this->context);
-						}
-						throw new \Exception("Failed to get order.");
-					}
+					$order = $this->getWebhookOrder( $data, 'Overpaid Payment Webhook' );
 
 					$order->add_order_note('Overpaid crypto payment received with amount of '.$data->amount . ' ' . $data->crypto_currency. '.', true);
 					$order->update_meta_data('_migpayments_worder_crypto_payment_status', 'Overpaid');
@@ -794,30 +846,15 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 			 
 				try{
 
-					$order = wc_get_order( $_GET['id']);
+					$order = $this->getWebhookOrder( $data, 'Failed Payment Webhook' );
 					$status = $order->get_status();
-					$paymentMethod = $order->get_payment_method(); 
 					$paymentStatus = $order->get_meta('_migpayments_worder_crypto_payment_status', true );
 
-				 
-					if($paymentMethod != $this->id){
-						wp_send_json('Payment method changed. '. $status .' status.', 406);
-
-					}
 					if($status !== 'pending' || $paymentStatus == 'Overpaid'){
 						wp_send_json('Order is already in '. $status .' status.', 406);
 					}
 
-				 
-					if(!$order){
-						if($this->log)
-						{
-							$this->log->error('Failed Payment Webhook: Failed to get order #'.  ( isset($_GET['id']) ? $_GET['id'] : ''), $this->context);
-						}
-						throw new \Exception("Failed to get order.");
-					}
 
-					
 
 					$order->update_status('cancelled', __('Payment Not Received - Order expired', MIGPAYMENTSWC));
 
@@ -1013,7 +1050,14 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 
 				return array(
 					'result' => 'success',
-					'redirect' => site_url('migpayments-payment-instructions?orderId='.$orderId.'&success_url='. $this->get_return_url($order))
+					'redirect' => add_query_arg(
+						array(
+							'orderId'     => $orderId,
+							'key'         => $order->get_order_key(),
+							'success_url' => rawurlencode( $this->get_return_url( $order ) ),
+						),
+						site_url( 'migpayments-payment-instructions' )
+					)
 				);
 			 
 			}

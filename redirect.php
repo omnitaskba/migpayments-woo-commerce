@@ -42,9 +42,14 @@
     </head>
     
     <?php
-        $order_id = $_GET['orderId'];
-        $order = new WC_Order( $order_id );
-        
+        $order_id = isset( $_GET['orderId'] ) ? absint( $_GET['orderId'] ) : 0;
+        $order_key = isset( $_GET['key'] ) ? wc_clean( wp_unslash( $_GET['key'] ) ) : '';
+        $order = $order_id ? wc_get_order( $order_id ) : false;
+
+        if ( ! $order || ! $order_key || ! hash_equals( $order->get_order_key(), $order_key ) ) {
+            wp_die( esc_html__( 'Invalid order.', 'woocommerce' ), '', array( 'response' => 403 ) );
+        }
+
         $order_data = $order->get_data();
         $subtotal = $order->get_subtotal();
         $discountPrice = $order->get_discount_total();
@@ -60,7 +65,7 @@
                     <img id="wc-migpayments-logo" width="120" src="<?php echo  $migpayments->redirectLogoUrl; ?>" alt="Merchant Logo">
                 <?php endif;?>
              
-            <div  id="wc-overpaid-modal" data-url="<?php echo admin_url( 'admin-ajax.php' );?>" data-order_id="<?php echo $order_id;?>" class="wc-overpaid-modal" >
+            <div  id="wc-overpaid-modal" data-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) );?>" data-order_id="<?php echo esc_attr( $order_id );?>" data-order_key="<?php echo esc_attr( $order_key );?>" class="wc-overpaid-modal" >
                 
                 <div class="wc-overpaid-modal-content">
                     <div class="wc-overpaid-modal-header">
@@ -85,7 +90,7 @@
                                 <h5>Order Summary</h5>
                                 
                                 <p class="price"><?php echo $currencyCode;?><?php echo wc_format_decimal($order->get_total(), 2); ?></p>
-                                <p>Order <span class="text-muted">#</span><b><?php echo $order_id;?></b></p>
+                                <p>Order <span class="text-muted">#</span><b><?php echo esc_html( $order_id );?></b></p>
                             </div>
                         
                                 
