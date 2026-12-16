@@ -566,7 +566,13 @@ if (!function_exists('migpaymentsWcLoadGateway') && !function_exists('migpayment
 				parse_str($body, $parsedData);
 				
 				$encryptedData = isset($parsedData['encryptedData']) ? $parsedData['encryptedData'] : '';
-					
+
+				// v2 API sends the ciphertext base64-encoded; orders created through v1 still get the raw RSA block.
+				$decodedData = base64_decode($encryptedData, true);
+				if($decodedData !== false && $decodedData !== ''){
+					$encryptedData = $decodedData;
+				}
+
 				if($this->log){
 					$this->log->info($methodName .' - Trying to decrypt data. Headers:' . json_encode($headers), $this->context);
 				}

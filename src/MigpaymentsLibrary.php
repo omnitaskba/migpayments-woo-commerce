@@ -4,6 +4,9 @@ class MigpaymentsLibrary {
     private $sandboxUrl = 'https://gate.pay.columis.tech/api/';
     private $baseUrl = 'https://gate.pay.columis.com/api/';
 
+    // WP_Http defaults to 5s, which the gate can exceed when it falls back to a second price source
+    private $timeout = 20;
+
     private $http;
     private $isSandbox;
     private $log;
@@ -26,7 +29,7 @@ class MigpaymentsLibrary {
 
     public function getPaymentData($total, $currencyCode, $fiatCurrencyCode, $orderNumber, $token, $orderData = [], $blockChainCode = null, $customerData = [])
     {
-        $method = 'v1/rest/get-payment-data';
+        $method = 'v2/get-payment-data';
         $url = $this->getFullUrl($method);
         $siteUrl = get_site_url();
         
@@ -50,7 +53,7 @@ class MigpaymentsLibrary {
             $data['block_chain_code'] = $blockChainCode;
         }
 
-        $args = ['body' => $data];
+        $args = ['body' => $data, 'timeout' => $this->timeout];
         
 
         $response = $this->http->post($url, $args);
@@ -61,7 +64,7 @@ class MigpaymentsLibrary {
     public function getCryptoPrices($total, $currencyCodes, $fiatCurrencyCode, $token)
     {
     
-        $method = 'v1/get-crypto-prices';
+        $method = 'get-crypto-prices';
         $url = $this->getFullUrl($method);
         
         $data = [
@@ -71,7 +74,7 @@ class MigpaymentsLibrary {
             'amount' => $total
         ];
 
-        $args = ['body' => $data];
+        $args = ['body' => $data, 'timeout' => $this->timeout];
        
         $response = $this->http->post($url, $args);
         $this->log->info(json_encode($response), ['source' => 'migpayments']);
@@ -81,10 +84,10 @@ class MigpaymentsLibrary {
     public function getCurrencyBlockchains($currencyCode)
     {
     
-        $method = 'v1/currency-blockchains/'. $currencyCode;
+        $method = 'currency-blockchains/'. $currencyCode;
         $url = $this->getFullUrl($method);
         
-        $args = [];
+        $args = ['timeout' => $this->timeout];
        
         $response = $this->http->get($url, $args);
         $this->log->info(json_encode($response), ['source' => 'migpayments']);
